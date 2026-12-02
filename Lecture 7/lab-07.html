@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Приборкати миготіння індикатора</title>
+<style>body{max-width:880px;margin:2rem auto;padding:0 1rem;background:#f7f5ef;color:#153542;font:17px/1.55 system-ui,sans-serif}h1{line-height:1.2}section{margin:2rem 0;padding-top:1rem;border-top:1px solid #b6c5bd}label{display:block;margin:.55rem 0}input,select,button{font:inherit}input[type=number]{width:6rem}input[type=range]{width:min(20rem,65vw)}#seq{width:min(30rem,100%)}button{padding:.35rem .7rem}td,th{padding:.35rem .5rem;text-align:left;border-bottom:1px solid #b6c5bd}table{border-collapse:collapse}output{font-weight:650}small{color:#3d5a63}</style>
+</head><body>
+<h1>Приборкати миготіння індикатора</h1>
+<p>Навчальні дані. Перед зміною параметра запишіть прогноз у звіті. Сторінка не зберігає попередні прогони.</p>
+<section><h2>Б. Модель заповнення</h2>
+<label>Висота H, см <input id="h" type="range" min="10" max="80" value="40"><output id="hv"></output></label>
+<label>Проміжок d, см <input id="d" type="range" min="-5" max="85" value="20"><output id="dv"></output></label>
+<svg id="tank" viewBox="0 0 210 155" width="210" height="155" role="img" aria-label="Схема бака"><rect x="36" y="15" width="138" height="118" fill="none" stroke="#153542" stroke-width="3"/><rect id="fluid" x="38" y="132" width="134" height="0" fill="#48ac9a"/></svg>
+<p><output id="level" aria-live="polite"></output></p>
+</section>
+<section><h2>В. Звичайний поріг і гістерезис</h2>
+<label>Покази, % (розділяйте крапкою з комою; десяткові дроби — через крапку)
+<input id="seq" value="78; 82; 79; 83; 86; 84; 82; 74"></label>
+<label>Один поріг, % <input id="single" type="number" value="80" min="0" max="100"></label>
+<label>Верхній поріг, % <input id="high" type="number" value="85" min="0" max="100"></label>
+<label>Нижній поріг, % <input id="low" type="number" value="75" min="0" max="100"></label>
+<button id="run">Програти послідовність</button>
+<p id="summary" role="status"></p>
+<table><thead><tr><th>Крок</th><th>Показ, %</th><th>Один поріг</th><th>Гістерезис</th></tr></thead><tbody id="rows"></tbody></table>
+<small>Обидва правила на початку в стані «нормально».</small>
+</section>
+<section><h2>Г. Тест одного входу</h2>
+<p>Два пороги беремо з етапу В, висоту — з етапу Б. Кожний запуск починається з вибраного стану.</p>
+<label>d, см; порожнє поле означає відсутній показ <input id="testD" type="number" step="any" value="20"></label>
+<label>Попередній стан <select id="prior"><option value="0">Нормально</option><option value="1">Сигнал</option></select></label>
+<label>Як обробляти пропуск? <select id="policy"><option value="empty">Як порожній бак (початкова версія)</option><option value="unknown">Окремий статус</option></select></label>
+<button id="runTest">Перевірити вхід</button>
+<p id="testResult" role="status"></p>
+</section>
+<script>
+'use strict';
+const by=id=>document.getElementById(id);
+const stateName=s=>s?'сигнал':'нормально';
+const value=id=>by(id).valueAsNumber;
+function fill(h,d){return Number.isFinite(h)&&h>0&&Number.isFinite(d)&&d>=0&&d<=h?100*(h-d)/h:null}
+function next(f,previous,lo,hi){return f>=hi?true:f<=lo?false:previous}
+function validThresholds(lo,hi){return lo>=0&&lo<hi&&hi<=100}
+function runSequence(xs,one,lo,hi){
+ if(!validThresholds(lo,hi)||!(one>=0&&one<=100)||!xs.length||xs.some(f=>!(f>=0&&f<=100)))throw new Error('Потрібні числові покази від 0 до 100 і нижній поріг менший за верхній.');
+ let normal=false,hyst=false,countN=0,countH=0,firstN=null,firstH=null;
+ const rows=xs.map((f,i)=>{
+  const n=f>=one,h=next(f,hyst,lo,hi);
+  countN+=Number(n!==normal);countH+=Number(h!==hyst);
+  if(n&&firstN===null)firstN=i+1;if(h&&firstH===null)firstH=i+1;
+  normal=n;hyst=h;return [i+1,f,n,h];
+ });
+ return {rows,countN,countH,firstN,firstH};
+}
+function test(h,d,previous,lo,hi,policy){
+ if(!validThresholds(lo,hi)||!Number.isFinite(h)||h<=0)throw new Error('Перевірте висоту й порядок порогів.');
+ if(d===null&&policy==='unknown')return {status:'немає даних',f:null,memory:previous};
+ const f=fill(h,d===null?h:d);
+ if(f===null)return {status:'помилка діапазону',f:null,memory:previous};
+ // Арифметичні дроби з десяткових входів можуть давати малі відхилення від рівності.
+ const memory=next(Math.round(f*1e9)/1e9,previous,lo,hi);
+ return {status:stateName(memory),f,memory};
+}
+function draw(){
+ const h=value('h'),d=value('d'),f=fill(h,d),height=f===null?0:f*1.14;
+ by('hv').textContent=h;by('dv').textContent=d;
+ by('fluid').setAttribute('height',height);by('fluid').setAttribute('y',132-height);
+ by('level').textContent=f===null?'Помилка діапазону: оцінки немає.':'Оцінка: '+f.toFixed(1)+'%';
+}
+by('h').oninput=by('d').oninput=draw;draw();
+by('run').onclick=()=>{
+ const a=by('rows');a.replaceChildren();
+ try{
+  const xs=by('seq').value.split(';').map(t=>t.trim()===''?NaN:Number(t));
+  const x=runSequence(xs,value('single'),value('low'),value('high'));
+  for(const [i,f,n,h] of x.rows){const tr=a.insertRow();for(const v of [i,f,stateName(n),stateName(h)])tr.insertCell().textContent=v}
+  by('summary').textContent='Перемикань: '+x.countN+' / '+x.countH+'. Перший сигнал на кроці: '+(x.firstN??'—')+' / '+(x.firstH??'—')+'.';
+ }catch(e){by('summary').textContent=e.message}
+};
+by('runTest').onclick=()=>{
+ try{
+  const input=by('testD');
+  if(input.validity.badInput)throw new Error('Введіть число або залиште поле порожнім.');
+  const r=test(value('h'),input.value===''?null:input.valueAsNumber,by('prior').value==='1',value('low'),value('high'),by('policy').value);
+  by('testResult').textContent='Стан: '+r.status+'. Заповнення: '+(r.f===null?'—':r.f.toFixed(2)+'%')+'. Пам’ять: '+stateName(r.memory)+'.';
+ }catch(e){by('testResult').textContent=e.message}
+};
+</script></body></html>
